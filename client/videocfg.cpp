@@ -609,24 +609,20 @@ std::string FindSteamLocalConfig() {
     return std::string();
 }
 
-LaunchOptionsStatus ApplyLaunchOptionsFile(const std::string& path, bool write,
-                                          unsigned flags) {
-    LaunchOptionsStatus status;
-    status.path = path;
+struct LaunchOptionsLocation {
+    VdfBlock   app;
+    size_t     optionLine = std::string::npos;
+    ParsedLine option;
+};
 
-    std::string text = ReadWholeFile(path);
-    if (text.empty()) {
-        status.detail = "steam localconfig not found";
-        return status;
-    }
-
-    const std::vector<TextLine> lines = SplitTextLines(text);
+bool LocateLaunchOptions(const std::string& text,
+                         const std::vector<TextLine>& lines,
+                         LaunchOptionsLocation* out) {
     VdfBlock user;
     VdfBlock software;
     VdfBlock valve;
     VdfBlock steam;
     VdfBlock apps;
-    VdfBlock app;
 
     if (!FindChildBlock(lines, text, 0, lines.size(), "UserLocalConfigStore",
                         &user) ||
@@ -639,26 +635,46 @@ LaunchOptionsStatus ApplyLaunchOptionsFile(const std::string& path, bool write,
         !FindChildBlock(lines, text, steam.open + 1, steam.close, "apps",
                         &apps) ||
         !FindChildBlock(lines, text, apps.open + 1, apps.close, kSteamAppId,
-                        &app)) {
-        status.detail = "apex not found in steam config";
-        return status;
-    }
+                        &out->app))
+        return false;
 
-    size_t     optionLine = std::string::npos;
-    ParsedLine option;
-    int        depth = 0;
-    for (size_t i = app.open + 1; i < app.close; ++i) {
+    int depth = 0;
+    for (size_t i = out->app.open + 1; i < out->app.close; ++i) {
         const std::string line = LineText(text, lines[i]);
         if (depth == 0) {
             ParsedLine parsed;
             if (ParseVdfLine(line, &parsed) && parsed.key == "LaunchOptions") {
-                optionLine = i;
-                option     = parsed;
+                out->optionLine = i;
+                out->option     = parsed;
                 break;
             }
         }
         depth += BraceDelta(line);
     }
+    return true;
+}
+
+LaunchOptionsStatus ApplyLaunchOptionsFile(const std::string& path, bool write,
+                                          unsigned flags) {
+    LaunchOptionsStatus status;
+    status.path = path;
+
+    std::string text = ReadWholeFile(path);
+    if (text.empty()) {
+        status.detail = "steam localconfig not found";
+        return status;
+    }
+
+    const std::vector<TextLine> lines = SplitTextLines(text);
+    LaunchOptionsLocation       loc;
+    if (!LocateLaunchOptions(text, lines, &loc)) {
+        status.detail = "apex not found in steam config";
+        return status;
+    }
+
+    const VdfBlock& app        = loc.app;
+    const size_t    optionLine = loc.optionLine;
+    const ParsedLine& option   = loc.option;
 
     const bool        wantMat  = (flags & kLaunchLetterbox) != 0;
     const bool        wantExec = (flags & kLaunchAutoexec) != 0;
@@ -908,6 +924,37 @@ LaunchOptionsStatus EnsureLaunchOptions(unsigned flags) {
 
 LaunchOptionsStatus EnsureAutoexecLaunchOption() {
     return EnsureLaunchOptions(kLaunchAutoexec);
+}
+
+LaunchOptionsState ReadLaunchOptions() {
+    LaunchOptionsState state;
+    state.path         = FindSteamLocalConfig();
+    state.steamRunning = SteamRunning();
+    if (state.path.empty()) {
+        state.detail = "steam localconfig not found";
+        return state;
+    }
+
+    const std::string text = ReadWholeFile(state.path);
+    if (text.empty()) {
+        state.detail = "steam localconfig not found";
+        return state;
+    }
+
+    const std::vector<TextLine> lines = SplitTextLines(text);
+    LaunchOptionsLocation       loc;
+    if (!LocateLaunchOptions(text, lines, &loc)) {
+        state.detail = "apex not found in steam config";
+        return state;
+    }
+
+    const std::string raw = loc.option.hasValue ? loc.option.value : std::string();
+    state.found        = true;
+    state.value        = UnescapeVdf(raw);
+    state.hasLetterbox = ContainsNoCase(raw, kMatLaunchArg);
+    state.hasAutoexec  = ContainsNoCase(raw, kExecLaunchArg);
+    state.detail       = state.value.empty() ? "not set" : "ok";
+    return state;
 }
 
 }

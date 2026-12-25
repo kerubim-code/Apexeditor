@@ -28,6 +28,16 @@ struct LaunchOptionsStatus {
     std::string detail;
 };
 
+struct LaunchOptionsState {
+    bool        found        = false;
+    bool        steamRunning = false;
+    bool        hasLetterbox = false;
+    bool        hasAutoexec  = false;
+    std::string path;
+    std::string value;
+    std::string detail;
+};
+
 enum LaunchOptionFlags : unsigned {
     kLaunchLetterbox = 1u << 0,
     kLaunchAutoexec  = 1u << 1,
@@ -38,6 +48,7 @@ LaunchOptionsStatus EnsureLaunchOptions(unsigned flags = kLaunchAll);
 LaunchOptionsStatus EnsureAutoexecLaunchOption();
 LaunchOptionsStatus UpdateLaunchOptionsFile(const std::string& path,
                                             unsigned flags = kLaunchAll);
+LaunchOptionsState  ReadLaunchOptions();
 
 struct Report {
     bool                     running = false;

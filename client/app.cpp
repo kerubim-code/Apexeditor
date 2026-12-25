@@ -524,7 +524,7 @@ void App::DrawSidebar(const ImVec2& origin, float height) {
                                                    IM_COL32(188, 196, 214, 255),
                                                    IM_COL32(176, 102, 255, 255)};
 
-    static const char* kSubsVideo[]   = {"launch", "config", "files"};
+    static const char* kSubsVideo[]   = {"launch", "launch options", "config", "files"};
     static const char* kSubsCustom[]  = {"resolution", "fov", "textures",
                                          "antialiasing", "gamma"};
     static const char* kSubsColor[]   = {"profile", "detect", "rules"};
@@ -538,7 +538,7 @@ void App::DrawSidebar(const ImVec2& origin, float height) {
     static const char* const* kNavSubs[kSectionCount] = {
         kSubsVideo, kSubsCustom, kSubsColor, kSubsOpt, kSubsSpotify, kSubsCross,
         kSubsOverlay, kSubsMisc, kSubsConfig};
-    static const int kNavSubCount[kSectionCount] = {3, 5, 3, 1, 3, 2, 4, 1, 2};
+    static const int kNavSubCount[kSectionCount] = {4, 5, 3, 1, 3, 2, 4, 1, 2};
     static int navExpanded = -1;
 
     int                visToSec[kSectionCount];
@@ -643,8 +643,9 @@ void App::DrawSidebar(const ImVec2& origin, float height) {
         }
 
         const float textX = origin.x + 16.0f + avatar + 12.0f;
-        dl->AddText(ImVec2(textX, footY + 18.0f), kInk, "APEX ALL IN ONE");
-        dl->AddText(ImVec2(textX, footY + 38.0f), kOkText, "no account needed");
+        const ImVec2 brandSize = ImGui::CalcTextSize("APEX ALL IN ONE");
+        dl->AddText(ImVec2(textX, footY + 16.0f + (avatar - brandSize.y) * 0.5f),
+                    kInk, "APEX ALL IN ONE");
     }
 
     {
@@ -666,6 +667,13 @@ void App::DrawSidebar(const ImVec2& origin, float height) {
                           nullptr, nullptr, SW_SHOWNORMAL);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
             ImGui::SetTooltip("discord server");
+
+        ImGui::SetCursorScreenPos(ImVec2(bx + (bs + gap) * 2.0f, by));
+        if (Glass::IconButton("github", Glass::Icon::Github, bs))
+            ShellExecuteA(nullptr, "open", "https://github.com/kerubim-code",
+                          nullptr, nullptr, SW_SHOWNORMAL);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("github  -  kerubim-code");
     }
 }
 
@@ -695,6 +703,7 @@ void App::DrawContent(const ImVec2& origin, float width, float height) {
     }
 
     Glass::DrawColorPickerModal();
+    DrawMyResPreviewModal();
 
     ImGui::Dummy(ImVec2(0.0f, 40.0f));
 

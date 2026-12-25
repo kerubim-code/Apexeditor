@@ -8,3 +8,4 @@ IDR_FA_SOLID  RCDATA "liquidDX11-main\\data\\fa\\fa-solid-900.ttf"
 IDR_FA_BRANDS RCDATA "liquidDX11-main\\data\\fa\\fa-brands-400.ttf"
 
 IDR_LOGO      RCDATA "resource\\logo.jpg"
+IDR_PREVIEW_MYRES RCDATA "resource\\preview_1172x1152.jpg"

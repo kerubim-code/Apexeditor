@@ -4,6 +4,7 @@
 #include "color/vibrance.h"
 #include "crosshair.h"
 #include "logo.h"
+#include "respreview.h"
 #include "overlay.h"
 #include "settings.h"
 #include "spotify.h"
@@ -1992,6 +1993,94 @@ void App::DrawVideoCfg() {
     ImGui::Dummy(ImVec2(0.0f, 10.0f));
 
     NavScrollTo(static_cast<int>(Section::VideoCfg), 1);
+    Glass::BeginPanel("steam launch options");
+    {
+        struct LaunchOptionsUi {
+            bool               loaded        = false;
+            bool               wantLetterbox = false;
+            bool               wantAutoexec  = false;
+            uint64_t           polledAt      = 0;
+            LaunchOptionsState state;
+        };
+        static LaunchOptionsUi tab;
+
+        const uint64_t nowMs = GetTickCount64();
+        if (!tab.loaded || nowMs - tab.polledAt > 1500) {
+            tab.state = ReadLaunchOptions();
+            if (!tab.loaded) {
+                tab.wantLetterbox = tab.state.hasLetterbox;
+                tab.wantAutoexec  = tab.state.hasAutoexec;
+                tab.loaded        = true;
+            }
+            tab.polledAt = nowMs;
+        }
+
+        InfoRow("current launch options",
+                tab.state.value.empty()
+                    ? (tab.state.found ? "not set" : "unavailable")
+                    : tab.state.value.c_str());
+        InfoRow("steam config",
+                tab.state.path.empty() ? "not found" : tab.state.path.c_str());
+        ImGui::Dummy(ImVec2(0.0f, 10.0f));
+
+        Glass::Toggle("+mat_letterbox_aspect_min 1.0", &tab.wantLetterbox);
+        ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+        ImGui::TextWrapped(
+            "Keeps custom and stretched resolutions in the right aspect ratio.");
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0.0f, 8.0f));
+
+        Glass::Toggle("+exec autoexec.cfg", &tab.wantAutoexec);
+        ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+        ImGui::TextWrapped(
+            "Runs autoexec.cfg from the Apex cfg folder at every launch.");
+        ImGui::PopStyleColor();
+        ImGui::Dummy(ImVec2(0.0f, 12.0f));
+
+        const bool anySelected = tab.wantLetterbox || tab.wantAutoexec;
+        if (!anySelected)
+            ImGui::BeginDisabled();
+        if (Glass::Button("apply launch options", true,
+                          ImVec2(ImGui::GetContentRegionAvail().x, 46.0f))) {
+            unsigned flags = 0;
+            if (tab.wantLetterbox)
+                flags |= kLaunchLetterbox;
+            if (tab.wantAutoexec)
+                flags |= kLaunchAutoexec;
+
+            const LaunchOptionsStatus applied = EnsureLaunchOptions(flags);
+            if (applied.ok) {
+                Toast(Glass::Icon::CheckCircle, kOk,
+                      applied.changed ? "launch options applied"
+                                      : "launch options already set",
+                      applied.changed ? applied.value : "nothing to change");
+            } else {
+                Toast(Glass::Icon::XCircle, kWarn, "launch options not applied",
+                      applied.detail.empty() ? "steam localconfig not found"
+                                             : applied.detail);
+            }
+            tab.polledAt = 0;
+        }
+        if (!anySelected)
+            ImGui::EndDisabled();
+
+        if (!anySelected) {
+            Note("pick at least one launch option to apply.");
+        } else if (tab.state.steamRunning) {
+            Note("Steam is running - close it before applying.");
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Text, kDim);
+            ImGui::TextWrapped(
+                "Apply adds the selected options to Steam's LaunchOptions; "
+                "existing options are kept.");
+            ImGui::PopStyleColor();
+        }
+    }
+    Glass::EndPanel();
+
+    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+
+    NavScrollTo(static_cast<int>(Section::VideoCfg), 2);
     Glass::BeginPanel("apex video cfg");
 
     InfoRow("game folder", configDir.c_str());
@@ -2010,7 +2099,7 @@ void App::DrawVideoCfg() {
     Glass::EndPanel();
 
     ImGui::Dummy(ImVec2(0.0f, 10.0f));
-    NavScrollTo(static_cast<int>(Section::VideoCfg), 2);
+    NavScrollTo(static_cast<int>(Section::VideoCfg), 3);
     Glass::BeginPanel("files");
 
     InfoRow("video settings", LocalDir().c_str());
@@ -2173,6 +2262,155 @@ bool ChipRow(const std::vector<std::pair<std::string, bool>>& chips,
     return any;
 }
 
+bool g_myResPreviewOpen = false;
+
+void OpenMyResPreview() {
+    if (g_myResPreviewOpen)
+        return;
+    g_myResPreviewOpen = true;
+    Glass::PlaySfx(Glass::Sfx::ModalOpen);
+}
+
+void CloseMyResPreview() {
+    if (!g_myResPreviewOpen)
+        return;
+    g_myResPreviewOpen = false;
+    Glass::PlaySfx(Glass::Sfx::ModalClose);
+}
+
+}
+
+bool MyResPreviewOpen() { return g_myResPreviewOpen; }
+
+void DrawMyResPreviewModal() {
+    if (Glass::g == nullptr)
+        return;
+
+    const ImVec2 wmin = ImGui::GetWindowPos();
+    const ImVec2 wsz  = ImGui::GetWindowSize();
+    if (wsz.x < 32.0f || wsz.y < 32.0f)
+        return;
+
+    const ImGuiID mid = ImGui::GetID("##myrespreview");
+    Glass::Spring& sp = Glass::g->springs().Get(
+        static_cast<uint32_t>(mid), 41, Glass::SpringStyle::Bouncy, 0.0f);
+    sp.stiffness = 200.0f;
+    sp.damping   = 17.0f;
+    const bool live = g_myResPreviewOpen;
+    sp.target = live ? 1.0f : 0.0f;
+    sp.Tick(ImGui::GetIO().DeltaTime);
+    const float a = std::min(std::max(sp.x, 0.0f), 1.0f);
+    if (!live && a < 0.01f)
+        return;
+
+    ImGui::SetNextWindowPos(wmin);
+    ImGui::SetNextWindowSize(wsz);
+    ImGui::SetNextWindowBgAlpha(0.0f);
+    if (live && a < 0.92f)
+        ImGui::SetNextWindowFocus();
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+    ImGui::Begin("##myrespreview_win", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                 ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground |
+                 ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    ImGui::SetCursorScreenPos(wmin);
+    ImGui::InvisibleButton("##mrp_dim", wsz, ImGuiButtonFlags_AllowOverlap);
+    const bool dimClick = ImGui::IsItemDeactivated() && ImGui::IsItemHovered();
+
+    const float headH = 58.0f;
+    const float pad   = 18.0f;
+    const float maxCardW = std::min(std::max(wsz.x - 96.0f, 280.0f), 680.0f);
+    const float maxImgH  = std::max(wsz.y - 24.0f - headH - pad, 60.0f);
+    float imgW = std::min(maxCardW - pad * 2.0f, maxImgH * 16.0f / 9.0f);
+    if (imgW < 60.0f) imgW = 60.0f;
+    const float imgH = imgW * 9.0f / 16.0f;
+    const float pw   = imgW + pad * 2.0f;
+    const float ph   = headH + imgH + pad;
+
+    const ImVec2 pc(wmin.x + wsz.x * 0.5f,
+                    wmin.y + wsz.y * 0.5f - (1.0f - sp.x) * 36.0f);
+    const ImVec2 pmin(pc.x - pw * 0.5f, pc.y - ph * 0.5f);
+    const ImVec2 pmax(pmin.x + pw, pmin.y + ph);
+
+    const int    alpha = static_cast<int>(255.0f * std::min(std::max(a, 0.0f), 1.0f) + 0.5f);
+    const ImU32  ink   = (kInk & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << 24);
+    const ImU32  dimc  = (kDim & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << 24);
+    const ImU32  accc  = (kAccent & 0x00FFFFFFu) | (static_cast<ImU32>(alpha) << 24);
+
+    dl->AddRectFilled(wmin, ImVec2(wmin.x + wsz.x, wmin.y + wsz.y),
+                      IM_COL32(6, 8, 14, static_cast<int>(150.0f * a)), 26.0f);
+
+    {
+        Glass::Primitive bg;
+        bg.cx = pc.x;
+        bg.cy = pc.y;
+        bg.hw = pw * 0.5f;
+        bg.hh = ph * 0.5f;
+        bg.corner_radius = 24.0f;
+        bg.fade = a;
+        bg.material = Glass::Material::Thick;
+        Glass::g->SubmitOverlay(bg);
+    }
+    Glass::DrawUIBlurPanel(dl, pmin, pmax, 24.0f, a, IM_COL32(22, 23, 29, 120));
+
+    ImGui::SetCursorScreenPos(pmin);
+    ImGui::InvisibleButton("##mrp_panel", ImVec2(pw, ph), ImGuiButtonFlags_AllowOverlap);
+
+    const float hx = pmin.x + pad;
+    const float hy = pmin.y + 13.0f;
+    Glass::DrawIcon(dl, Glass::Icon::Eye, ImVec2(hx + 10.0f, hy + 10.0f), 19.0f, accc, 2.0f);
+    dl->AddText(ImVec2(hx + 28.0f, hy), ink, "my res  -  1172 x 1152");
+    dl->AddText(ImVec2(hx + 28.0f, hy + 19.0f), dimc, "apex legends dx12 preview");
+
+    const float  cbSz = 28.0f;
+    const ImVec2 cbPos(pmax.x - pad - cbSz, pmin.y + 13.0f);
+    ImGui::SetCursorScreenPos(cbPos);
+    ImGui::InvisibleButton("##mrp_close", ImVec2(cbSz, cbSz));
+    const bool cbHover = ImGui::IsItemHovered();
+    const bool cbClick = ImGui::IsItemDeactivated() && cbHover;
+    {
+        Glass::Primitive cl;
+        cl.cx = cbPos.x + cbSz * 0.5f;
+        cl.cy = cbPos.y + cbSz * 0.5f;
+        cl.hw = cbSz * 0.5f;
+        cl.hh = cbSz * 0.5f;
+        cl.corner_radius = cbSz * 0.5f;
+        cl.fade = a;
+        cl.material = cbHover ? Glass::Material::Accent : Glass::Material::Thin;
+        Glass::g->SubmitOverlay(cl);
+    }
+    Glass::DrawIcon(dl, Glass::Icon::Xmark,
+                    ImVec2(cbPos.x + cbSz * 0.5f, cbPos.y + cbSz * 0.5f), 13.0f,
+                    cbHover ? IM_COL32(255, 255, 255, alpha) : ink, 2.0f);
+
+    const ImVec2 imin(pmin.x + pad, pmin.y + headH);
+    const ImVec2 imax(imin.x + imgW, imin.y + imgH);
+    const ImTextureID tex = respreview::Texture();
+    if (tex != ImTextureID_Invalid) {
+        dl->AddImageRounded(tex, imin, imax, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f),
+                            IM_COL32(255, 255, 255, alpha), 14.0f,
+                            ImDrawFlags_RoundCornersAll);
+        dl->AddRect(imin, imax,
+                    IM_COL32(255, 255, 255, static_cast<int>(alpha * 0.18f)), 14.0f,
+                    ImDrawFlags_None, 1.0f);
+    } else {
+        dl->AddRectFilled(imin, imax, IM_COL32(255, 255, 255, 16), 14.0f);
+        const char*   msg = "preview unavailable";
+        const ImVec2  ts  = ImGui::CalcTextSize(msg);
+        dl->AddText(ImVec2(imin.x + (imgW - ts.x) * 0.5f,
+                           imin.y + (imgH - ts.y) * 0.5f),
+                    dimc, msg);
+    }
+
+    const bool close = live && (dimClick || cbClick ||
+                                ImGui::IsKeyPressed(ImGuiKey_Escape, false));
+    ImGui::End();
+    ImGui::PopStyleVar();
+    if (close)
+        CloseMyResPreview();
 }
 
 void App::DrawCustom() {
@@ -2264,14 +2502,55 @@ void App::DrawCustom() {
     ImGui::Dummy(ImVec2(0.0f, 8.0f));
 
     struct ResPreset { const char* label; const char* w; const char* h; };
+
+    auto applyPreset = [&](const ResPreset& preset) {
+        std::string next = videoText;
+        if (VideoCfgSet(next, "setting.defaultres", preset.w) &&
+            VideoCfgSet(next, "setting.defaultresheight", preset.h) &&
+            WriteTextFile(videoPath, next)) {
+            Toast(Glass::Icon::CheckCircle, kOk, "resolution applied",
+                  std::string(preset.label) + " written to videoconfig.txt");
+        } else {
+            Toast(Glass::Icon::XCircle, kWarn, "could not write", videoPath);
+        }
+    };
+
+    static const ResPreset kMyRes = {"1172 x 1152", "1172", "1152"};
+    {
+        if (!haveVideo)
+            ImGui::BeginDisabled();
+        if (Glass::Chip("1172 x 1152  (my res)", resW == kMyRes.w && resH == kMyRes.h))
+            applyPreset(kMyRes);
+        if (!haveVideo)
+            ImGui::EndDisabled();
+
+        ImGui::SameLine(0.0f, 8.0f);
+        if (Glass::IconButton("myres_preview", Glass::Icon::Eye, 30.0f))
+            OpenMyResPreview();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort))
+            ImGui::SetTooltip("preview my res  -  1172 x 1152");
+    }
+
+    ImGui::Dummy(ImVec2(0.0f, 12.0f));
+    Glass::SectionHeader("apex dx12 resolutions");
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+    // Resolutions Apex offers in DirectX 12, grouped by aspect ratio:
+    // 16:9, 16:10, 4:3 and 21:9.
     static const ResPreset kRes[] = {
         {"1280 x 720",  "1280", "720"},
         {"1600 x 900",  "1600", "900"},
         {"1920 x 1080", "1920", "1080"},
         {"2560 x 1440", "2560", "1440"},
         {"3840 x 2160", "3840", "2160"},
+        {"1680 x 1050", "1680", "1050"},
         {"1728 x 1080", "1728", "1080"},
+        {"1920 x 1200", "1920", "1200"},
+        {"2304 x 1440", "2304", "1440"},
         {"1440 x 1080", "1440", "1080"},
+        {"1920 x 1440", "1920", "1440"},
+        {"2560 x 1080", "2560", "1080"},
+        {"3440 x 1440", "3440", "1440"},
     };
 
     std::vector<std::pair<std::string, bool>> resChips;
@@ -2282,18 +2561,8 @@ void App::DrawCustom() {
     if (!haveVideo)
         ImGui::BeginDisabled();
     std::vector<int> resClicked;
-    if (ChipRow(resChips, &resClicked)) {
-        const ResPreset& preset = kRes[resClicked.front()];
-        std::string      next   = videoText;
-        if (VideoCfgSet(next, "setting.defaultres", preset.w) &&
-            VideoCfgSet(next, "setting.defaultresheight", preset.h) &&
-            WriteTextFile(videoPath, next)) {
-            Toast(Glass::Icon::CheckCircle, kOk, "resolution applied",
-                  std::string(preset.label) + " written to videoconfig.txt");
-        } else {
-            Toast(Glass::Icon::XCircle, kWarn, "could not write", videoPath);
-        }
-    }
+    if (ChipRow(resChips, &resClicked))
+        applyPreset(kRes[resClicked.front()]);
     if (!haveVideo)
         ImGui::EndDisabled();
 

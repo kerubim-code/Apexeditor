@@ -15,6 +15,7 @@
 #include "crosshair.h"
 #include "logo.h"
 #include "overlay.h"
+#include "respreview.h"
 #include "settings.h"
 #include "spotify.h"
 
@@ -579,6 +580,9 @@ LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             break;
         case WM_KEYDOWN:
             if (wParam == VK_ESCAPE) {
+                // Escape closes the preview modal first; a second press quits.
+                if (apex::MyResPreviewOpen())
+                    return 0;
                 ::PostMessageW(hWnd, WM_CLOSE, 0, 0);
                 return 0;
             }
@@ -1045,6 +1049,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         (void)logoOk;
     }
 
+    apex::respreview::Init(g_device);
+
     apex::App& app = apex::App::Get();
     app.Init(hwnd);
     app.fontSemi = font_semibold;
@@ -1261,6 +1267,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     app.Shutdown();
 
     apex::logo::Release();
+    apex::respreview::Release();
 
     g_backdrop.Shutdown();
     g_renderer.Shutdown();

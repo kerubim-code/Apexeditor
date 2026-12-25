@@ -54,6 +54,8 @@ void        UnregisterHotkeys();
 extern int g_navPendingSection;
 extern int g_navPendingSub;
 void NavScrollTo(int section, int sub);
+void DrawMyResPreviewModal();
+bool MyResPreviewOpen();
 
 class App {
 public:
